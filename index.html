@@ -109,6 +109,14 @@
   .rodape { text-align: center; margin-top: 36px; }
   .rodape button { color: var(--muted); font-size: 13px; text-decoration: underline; padding: 12px; }
   body.sem-chave .topo, body.sem-chave #conteudo, body.sem-chave .fab { display: none; }
+  .fluxo { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; text-align: center; }
+  .fluxo div { background: var(--chip); border-radius: 12px; padding: 10px 6px; }
+  .fluxo small { display: block; color: var(--muted); font-size: 12px; }
+  .fluxo b { font-size: 15px; font-variant-numeric: tabular-nums; }
+  .pos { color: var(--accent); }
+  .neg { color: var(--warn); }
+  .tag.entrada { background: var(--accent-soft); color: var(--accent); }
+  .tag.mov { background: var(--chip); color: var(--muted); }
 </style>
 </head>
 <body>
@@ -140,9 +148,13 @@
   <dialog id="dlgEditar">
     <h3 id="edNome"></h3>
     <div class="sub" id="edMeta"></div>
+    <label for="edTipo">Tipo</label>
+    <select id="edTipo"></select>
+    <div id="edCatBloco">
     <label for="edCat">Categoria</label>
     <select id="edCat"></select>
     <label class="check"><input type="checkbox" id="edLembrar"><span id="edLembrarTxt"></span></label>
+    </div>
     <div class="acoes">
       <button class="btn perigo" id="edExcluir">Excluir</button>
       <button class="btn" id="edCancelar">Cancelar</button>
@@ -151,7 +163,9 @@
   </dialog>
 
   <dialog id="dlgNovo">
-    <h3>Novo gasto</h3>
+    <h3>Novo lançamento</h3>
+    <label for="nvTipo">Tipo</label>
+    <select id="nvTipo"></select>
     <label for="nvValor">Valor (R$)</label>
     <input id="nvValor" inputmode="decimal" placeholder="0,00" autocomplete="off">
     <label for="nvLocal">Onde</label>
@@ -264,6 +278,16 @@
         ' · média de ' + brl.format(d.mediaDia) + ' por dia'),
       comparacao));
 
+    if (d.entradas || d.guardado) {
+      c.append(el('div', { class: 'card' },
+        el('div', { class: 'fluxo' },
+          el('div', null, el('small', null, 'Entrou'), el('b', { class: 'pos' }, brl.format(d.entradas))),
+          el('div', null, el('small', null, 'Gastou'), el('b', null, brl.format(d.total))),
+          el('div', null, el('small', null, 'Sobrou'), el('b', { class: d.sobrou < 0 ? 'neg' : 'pos' }, brl.format(d.sobrou)))),
+        d.guardado ? el('div', { class: 'sub', style: 'margin-top:10px;text-align:center' },
+          (d.guardado > 0 ? 'Guardou no cofrinho: ' : 'Resgatou do cofrinho: ') + brl.format(Math.abs(d.guardado))) : null));
+    }
+
     if (!d.lancamentos.length) {
       c.append(el('div', { class: 'vazio' }, d.mesAtual
         ? 'Nenhum gasto ainda este mês. Assim que você pagar com a Carteira, ele aparece aqui.'
@@ -272,6 +296,7 @@
     }
 
     // Categorias
+    if (d.porCategoria.length) {
     const maior = Math.max(...d.porCategoria.map(x => Math.max(x.total, x.limite || 0)));
     c.append(el('h2', null, 'Por categoria'));
     c.append(el('div', { class: 'card' }, d.porCategoria.map(x => {
@@ -285,6 +310,7 @@
           estourou ? 'Passou ' + brl.format(x.total - x.limite) + ' do limite de ' + brl.format(x.limite)
                    : 'Restam ' + brl.format(x.limite - x.total) + ' de ' + brl.format(x.limite)) : null);
     })));
+    }
 
     // Cartões
     if (d.porCartao.length) {
@@ -299,17 +325,19 @@
     d.lancamentos.forEach(l => (porDia[l.dia] = porDia[l.dia] || []).push(l));
     Object.keys(porDia).sort().reverse().forEach(dia => {
       const itens = porDia[dia];
-      const soma = itens.reduce((s, l) => s + l.valor, 0);
+      const soma = itens.filter(l => l.tipo === 'Gasto').reduce((s, l) => s + l.valor, 0);
       c.append(el('div', { class: 'dia' }, el('span', null, nomeDia(dia)),
-        el('span', { class: 'num' }, brl.format(soma))));
+        el('span', { class: 'num' }, soma ? brl.format(soma) : '')));
       c.append(el('div', { class: 'grupo' }, itens.map(l =>
         el('button', { class: 'lanc', onclick: () => abrirEditar(l) },
           el('div', { class: 'info' },
             el('div', { class: 'nome' }, l.local),
             el('div', { class: 'meta' },
-              el('span', { class: 'tag' + (l.categoria === 'Outros' ? ' outros' : '') }, l.categoria),
+              el('span', { class: 'tag' + (l.tipo === 'Entrada' ? ' entrada' : l.tipo !== 'Gasto' ? ' mov' : l.categoria === 'Outros' ? ' outros' : '') },
+                l.tipo === 'Gasto' ? l.categoria : l.tipo),
               [l.hora, l.cartao].filter(Boolean).join(' · '))),
-          el('div', { class: 'num' }, brl.format(l.valor))))));
+          el('div', { class: 'num' + (l.tipo === 'Entrada' ? ' pos' : '') },
+            (l.tipo === 'Entrada' ? '+ ' : '') + brl.format(l.valor))))));
     });
   }
 
@@ -323,8 +351,17 @@
     });
   }
 
+  function preencherTipos(sel, atual) {
+    sel.replaceChildren(...(dados.tipos || ['Gasto']).map(t => {
+      const o = el('option', { value: t }, t); if (t === atual) o.selected = true; return o;
+    }));
+  }
+
   function abrirEditar(l) {
     editando = l;
+    preencherTipos($('edTipo'), l.tipo);
+    $('edCatBloco').style.display = l.tipo === 'Gasto' ? '' : 'none';
+    $('edTipo').onchange = () => { $('edCatBloco').style.display = $('edTipo').value === 'Gasto' ? '' : 'none'; };
     $('edNome').textContent = l.local;
     $('edMeta').textContent = brl.format(l.valor) + ' · ' + nomeDia(l.dia) + ' ' + l.hora + (l.cartao ? ' · ' + l.cartao : '');
     preencherCategorias($('edCat'), l.categoria);
@@ -335,9 +372,10 @@
 
   $('edCancelar').onclick = () => $('dlgEditar').close();
   $('edSalvar').onclick = async () => {
-    const cat = $('edCat').value, lembrar = $('edLembrar').checked;
+    const cat = $('edCat').value, tipo = $('edTipo').value;
+    const lembrar = tipo === 'Gasto' && $('edLembrar').checked;
     $('dlgEditar').close();
-    try { await api('editar', { id: editando.id, categoria: cat, lembrar }); avisar('Categoria salva'); carregar(ymAtual); }
+    try { await api('editar', { id: editando.id, categoria: cat, lembrar, tipo }); avisar('Categoria salva'); carregar(ymAtual); }
     catch (e) { avisar('Erro: ' + (e.message || e)); }
   };
   $('edExcluir').onclick = async () => {
@@ -351,6 +389,7 @@
     if (!dados) return;
     $('nvValor').value = ''; $('nvLocal').value = ''; $('nvCartao').value = dados.cartoes[0] || '';
     preencherCategorias($('nvCat'), '', true);
+    preencherTipos($('nvTipo'), 'Gasto');
     $('listaCartoes').replaceChildren(...dados.cartoes.map(x => el('option', { value: x })));
     $('dlgNovo').showModal();
     setTimeout(() => $('nvValor').focus(), 50);
@@ -361,8 +400,8 @@
     if (!valor) { $('nvValor').focus(); return; }
     $('dlgNovo').close();
     try {
-      const r = await api('adicionar', { lancamento: { valor, local, categoria: $('nvCat').value, cartao: $('nvCartao').value.trim(), origem: 'Manual' } });
-      avisar(r.ok ? 'Gasto adicionado' : r.mensagem);
+      const r = await api('adicionar', { lancamento: { valor, local, categoria: $('nvCat').value, cartao: $('nvCartao').value.trim(), tipo: $('nvTipo').value, origem: 'Manual' } });
+      avisar(r.ok ? 'Lançamento adicionado' : r.mensagem);
       carregar(null);
     } catch (e) { avisar('Erro: ' + (e.message || e)); }
   };
