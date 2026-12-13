@@ -117,6 +117,14 @@
   .neg { color: var(--warn); }
   .tag.entrada { background: var(--accent-soft); color: var(--accent); }
   .tag.mov { background: var(--chip); color: var(--muted); }
+  button.cat { display: block; width: 100%; text-align: left; border-radius: 10px; }
+  button.cat.ativa { background: var(--accent-soft); margin: 0 -10px; padding-inline: 10px; width: calc(100% + 20px); }
+  button.cat.apagada { opacity: .45; }
+  .dica { font-size: 12px; color: var(--muted); margin: 6px 4px 0; }
+  .filtro { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--accent-soft); color: var(--accent); border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; font-size: 14px; }
+  .filtro b { font-weight: 600; }
+  .filtro button { color: var(--accent); font-weight: 600; padding: 6px 4px; }
 </style>
 </head>
 <body>
@@ -187,7 +195,7 @@
   try { TOKEN = localStorage.getItem('mg_chave') || ''; } catch (e) {}
   const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   const $ = id => document.getElementById(id);
-  let dados = null, ymAtual = null, editando = null;
+  let dados = null, ymAtual = null, editando = null, filtro = null;
 
   function el(tag, attrs, ...filhos) {
     const e = document.createElement(tag);
@@ -303,13 +311,18 @@
       const base = x.limite || maior;
       const pct = Math.min(100, (x.total / base) * 100);
       const estourou = x.limite && x.total > x.limite;
-      return el('div', { class: 'cat' },
+      const cls = 'cat' + (filtro === x.categoria ? ' ativa' : filtro ? ' apagada' : '');
+      return el('button', { class: cls, onclick: () => {
+        filtro = filtro === x.categoria ? null : x.categoria; render();
+        if (filtro) { const h = $('tituloLanc'); if (h) h.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+      } },
         el('div', { class: 'linha' }, el('span', null, x.categoria), el('span', { class: 'num' }, brl.format(x.total))),
         el('div', { class: 'barra' }, el('i', { class: estourou ? 'estourou' : '', style: 'width:' + pct + '%' })),
         x.limite ? el('div', { class: 'lim' + (estourou ? ' estourou' : '') },
           estourou ? 'Passou ' + brl.format(x.total - x.limite) + ' do limite de ' + brl.format(x.limite)
                    : 'Restam ' + brl.format(x.limite - x.total) + ' de ' + brl.format(x.limite)) : null);
     })));
+    c.append(el('div', { class: 'dica' }, filtro ? 'Toque de novo na categoria para ver tudo.' : 'Toque numa categoria para ver só os lançamentos dela.'));
     }
 
     // Cartões
@@ -320,9 +333,17 @@
     }
 
     // Lançamentos por dia
-    c.append(el('h2', null, 'Lançamentos'));
+    c.append(el('h2', { id: 'tituloLanc', style: 'scroll-margin-top: 12px' }, 'Lançamentos'));
+    if (filtro && !d.lancamentos.some(l => l.tipo === 'Gasto' && l.categoria === filtro)) filtro = null;
+    const lista = filtro ? d.lancamentos.filter(l => l.tipo === 'Gasto' && l.categoria === filtro) : d.lancamentos;
+    if (filtro) {
+      const somaF = lista.reduce((s, l) => s + l.valor, 0);
+      c.append(el('div', { class: 'filtro' },
+        el('span', null, 'Só ', el('b', null, filtro), ' · ' + lista.length + (lista.length === 1 ? ' lançamento · ' : ' lançamentos · ') + brl.format(somaF)),
+        el('button', { onclick: () => { filtro = null; render(); } }, 'Ver tudo')));
+    }
     const porDia = {};
-    d.lancamentos.forEach(l => (porDia[l.dia] = porDia[l.dia] || []).push(l));
+    lista.forEach(l => (porDia[l.dia] = porDia[l.dia] || []).push(l));
     Object.keys(porDia).sort().reverse().forEach(dia => {
       const itens = porDia[dia];
       const soma = itens.filter(l => l.tipo === 'Gasto').reduce((s, l) => s + l.valor, 0);
@@ -341,6 +362,7 @@
     });
   }
 
+  const NOVA = '__nova__';
   function preencherCategorias(sel, atual, comAuto) {
     sel.replaceChildren();
     if (comAuto) sel.append(el('option', { value: '' }, 'Automática'));
@@ -349,6 +371,19 @@
       if (cat === atual) o.selected = true;
       sel.append(o);
     });
+    sel.append(el('option', { value: NOVA }, '+ Nova categoria…'));
+    sel.dataset.anterior = sel.value;
+    sel.onchange = async () => {
+      if (sel.value !== NOVA) { sel.dataset.anterior = sel.value; return; }
+      const nome = (prompt('Nome da nova categoria:') || '').trim();
+      if (!nome) { sel.value = sel.dataset.anterior; return; }
+      try {
+        dados.categorias = (await api('categoria', { nome })).categorias;
+        const certa = dados.categorias.filter(c => c.toLowerCase() === nome.toLowerCase())[0] || nome;
+        preencherCategorias(sel, certa, comAuto);
+        avisar('Categoria criada');
+      } catch (e) { avisar('Erro: ' + (e.message || e)); sel.value = sel.dataset.anterior; }
+    };
   }
 
   function preencherTipos(sel, atual) {
