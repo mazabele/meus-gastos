@@ -124,6 +124,11 @@
   .filtro { display: flex; align-items: center; justify-content: space-between; gap: 10px;
     background: var(--accent-soft); color: var(--accent); border-radius: 12px; padding: 10px 14px; margin-bottom: 8px; font-size: 14px; }
   .filtro b { font-weight: 600; }
+  .saldo { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 14px; }
+  .saldo b { font-size: 16px; font-variant-numeric: tabular-nums; }
+  .saldo small { display: block; color: var(--muted); font-size: 12px; }
+  .btn-sec { background: var(--chip); border-radius: 10px; padding: 9px 12px; font-size: 14px; font-weight: 600; min-height: 40px; }
   .filtro button { color: var(--accent); font-weight: 600; padding: 6px 4px; }
 </style>
 </head>
@@ -286,14 +291,20 @@
         ' · média de ' + brl.format(d.mediaDia) + ' por dia'),
       comparacao));
 
-    if (d.entradas || d.guardado) {
+    {
       c.append(el('div', { class: 'card' },
-        el('div', { class: 'fluxo' },
+        (d.entradas || d.guardado) ? el('div', { class: 'fluxo' },
           el('div', null, el('small', null, 'Entrou'), el('b', { class: 'pos' }, brl.format(d.entradas))),
           el('div', null, el('small', null, 'Gastou'), el('b', null, brl.format(d.total))),
-          el('div', null, el('small', null, 'Sobrou'), el('b', { class: d.sobrou < 0 ? 'neg' : 'pos' }, brl.format(d.sobrou)))),
+          el('div', null, el('small', null, 'Sobrou'), el('b', { class: d.sobrou < 0 ? 'neg' : 'pos' }, brl.format(d.sobrou)))) : null,
         d.guardado ? el('div', { class: 'sub', style: 'margin-top:10px;text-align:center' },
-          (d.guardado > 0 ? 'Guardou no cofrinho: ' : 'Resgatou do cofrinho: ') + brl.format(Math.abs(d.guardado))) : null));
+          (d.guardado > 0 ? 'Guardou no cofrinho: ' : 'Resgatou do cofrinho: ') + brl.format(Math.abs(d.guardado))) : null,
+        el('div', { class: 'saldo', style: (d.entradas || d.guardado) ? '' : 'margin-top:0;padding-top:0;border-top:0' },
+          el('div', null,
+            el('small', null, 'Saldo na conta Inter'),
+            d.saldo ? el('b', { class: d.saldo.valor < 0 ? 'neg' : '' }, brl.format(d.saldo.valor)) : el('b', null, '—'),
+            el('small', null, d.saldo ? 'conforme o extrato de ' + d.saldo.data : 'aparece após importar um extrato')),
+          el('button', { class: 'btn-sec', id: 'btnImportar', onclick: importarAgora }, 'Atualizar extratos'))));
     }
 
     if (!d.lancamentos.length) {
@@ -384,6 +395,19 @@
         avisar('Categoria criada');
       } catch (e) { avisar('Erro: ' + (e.message || e)); sel.value = sel.dataset.anterior; }
     };
+  }
+
+  async function importarAgora() {
+    const b = $('btnImportar');
+    if (b) { b.disabled = true; b.textContent = 'Buscando no Gmail…'; }
+    try {
+      const msg = (await api('importar')).mensagem;
+      avisar(msg);
+      await carregar(ymAtual);
+    } catch (e) {
+      avisar('Erro: ' + (e.message || e));
+      if (b) { b.disabled = false; b.textContent = 'Atualizar extratos'; }
+    }
   }
 
   function preencherTipos(sel, atual) {
