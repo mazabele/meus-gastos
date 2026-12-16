@@ -130,6 +130,32 @@
   .saldo small { display: block; color: var(--muted); font-size: 12px; }
   .btn-sec { background: var(--chip); border-radius: 10px; padding: 9px 12px; font-size: 14px; font-weight: 600; min-height: 40px; }
   .filtro button { color: var(--accent); font-weight: 600; padding: 6px 4px; }
+  .prev { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 11px 0; border-bottom: 1px solid var(--line); }
+  .prev:last-of-type { border-bottom: 0; }
+  .prev .marca { flex: none; width: 24px; height: 24px; border-radius: 12px; border: 2px solid var(--line); display: grid; place-items: center; font-size: 14px; color: #fff; }
+  .prev.feito .marca { background: var(--accent); border-color: var(--accent); }
+  @media (prefers-color-scheme: dark) { .prev.feito .marca { color: #10241a; } }
+  .prev.feito .nome, .prev.feito .num { color: var(--muted); text-decoration: line-through; }
+  .prev .info { flex: 1; min-width: 0; }
+  .prev .nome { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .prev .meta { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .prev .meta .atraso { color: var(--warn); font-weight: 600; }
+  .prev .meta .achei { color: var(--accent); font-weight: 600; }
+  .prevResumo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; text-align: center; margin-bottom: 6px; }
+  .prevResumo div { background: var(--chip); border-radius: 12px; padding: 10px 6px; }
+  .prevResumo small { display: block; color: var(--muted); font-size: 12px; }
+  .prevResumo b { font-size: 15px; font-variant-numeric: tabular-nums; }
+  .prevFinal { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .prevFinal b { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .prevFinal small { display: block; color: var(--muted); font-size: 12px; }
+  .addPrev { width: 100%; margin-top: 12px; padding: 11px; border-radius: 12px; border: 1px dashed var(--line); color: var(--accent); font-weight: 600; }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--chip); padding: 4px; border-radius: 12px; }
+  .seg button { padding: 9px; border-radius: 9px; font-weight: 600; color: var(--muted); }
+  .seg button.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .sugestao { background: var(--accent-soft); color: var(--accent); border-radius: 12px; padding: 10px 12px; margin-top: 14px; font-size: 14px; }
+  .sugestao button { display: block; margin-top: 8px; font-weight: 700; color: var(--accent); padding: 4px 0; }
+  .btn-linha { display: block; width: 100%; text-align: center; padding: 11px; margin-top: 10px; border-radius: 12px; background: var(--chip); font-weight: 600; }
+  .futuro { text-align: center; color: var(--muted); font-size: 14px; margin: -4px 0 12px; }
 </style>
 </head>
 <body>
@@ -194,6 +220,27 @@
     </div>
   </dialog>
 
+  <dialog id="dlgPrev">
+    <h3 id="pvTitulo">Nova previsão</h3>
+    <div class="sub" id="pvSub"></div>
+    <label>É uma</label>
+    <div class="seg" id="pvTipo"><button data-t="Entrada">Entrada</button><button data-t="Gasto">Saída</button></div>
+    <label for="pvNome">Descrição</label>
+    <input id="pvNome" placeholder="Ex.: Salário, aluguel, IPVA…" autocomplete="off">
+    <label for="pvValor">Valor (R$)</label>
+    <input id="pvValor" inputmode="decimal" placeholder="0,00" autocomplete="off">
+    <label for="pvData">Até que dia</label>
+    <input id="pvData" type="date">
+    <label class="check"><input type="checkbox" id="pvRepete"><span>Repete todo mês</span></label>
+    <div id="pvSugestao"></div>
+    <button class="btn-linha" id="pvFeito"></button>
+    <div class="acoes">
+      <button class="btn perigo" id="pvExcluir">Excluir</button>
+      <button class="btn" id="pvCancelar">Cancelar</button>
+      <button class="btn pri" id="pvSalvar">Salvar</button>
+    </div>
+  </dialog>
+
 <script>
   const URL_APP = "https://script.google.com/macros/s/AKfycbySPBq0LIFDJezKFKI8Kpksm71GVDXmzrXcFCA3M1v40Fnms3WKe87P-NEtifSIxg0K/exec";
   let TOKEN = '';
@@ -201,6 +248,7 @@
   const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   const $ = id => document.getElementById(id);
   let dados = null, ymAtual = null, editando = null, filtro = null;
+  let appDados = null; // dados guardados na aba App (previsões etc.); null = ainda não carregou / planilha antiga
 
   function el(tag, attrs, ...filhos) {
     const e = document.createElement(tag);
@@ -257,7 +305,8 @@
   async function carregar(ym) {
     $('conteudo').classList.add('carregando');
     try {
-      dados = (await api('dados', { ym: ym || null })).dados;
+      const [r] = await Promise.all([api('dados', { ym: ym || null }), appDados ? null : carregarApp()]);
+      dados = r.dados;
       ymAtual = dados.ym;
       render();
     } catch (e) {
@@ -271,9 +320,17 @@
   function render() {
     const d = dados;
     $('mes').textContent = nomeMes(d.ym);
-    $('prox').style.visibility = d.mesAtual ? 'hidden' : 'visible';
+    const ymHoje = hojeISO().slice(0, 7);
+    const futuro = d.ym > ymHoje;
+    $('prox').style.visibility = d.ym >= somarMes(ymHoje, 12) ? 'hidden' : 'visible';
     const c = $('conteudo'); c.replaceChildren();
     setTimeout(() => c.append(el('div', { class: 'rodape' }, el('button', { onclick: () => { if (confirm('Sair e trocar a chave?')) sair(); } }, 'Trocar chave'))));
+
+    if (futuro) {
+      c.append(el('div', { class: 'futuro' }, 'Mês futuro: aqui você planeja o que vai entrar e sair.'));
+      renderPrevisoes(c, d);
+      return;
+    }
 
     // Resumo
     let comparacao = null;
@@ -306,6 +363,8 @@
             el('small', null, d.saldo ? 'conforme o extrato de ' + d.saldo.data : 'aparece após importar um extrato')),
           el('button', { class: 'btn-sec', id: 'btnImportar', onclick: importarAgora }, 'Atualizar extratos'))));
     }
+
+    renderPrevisoes(c, d);
 
     if (!d.lancamentos.length) {
       c.append(el('div', { class: 'vazio' }, d.mesAtual
@@ -397,6 +456,191 @@
     };
   }
 
+  /* ───────── Previsões (guardadas na aba App da planilha, chave "previsoes") ─────────
+     item: { id, tipo:'Entrada'|'Gasto', nome, valor, dia, mes:'yyyy-MM', repete, feitos:[ym], pulados:[ym] } */
+  function hojeISO() {
+    const h = new Date();
+    return h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0') + '-' + String(h.getDate()).padStart(2, '0');
+  }
+  async function carregarApp() {
+    try { appDados = (await api('tudo', { de: '9999-99' })).dados.app || {}; }
+    catch (e) { if (e.chave) throw e; appDados = null; }
+  }
+  const previsoes = () => (appDados && Array.isArray(appDados.previsoes)) ? appDados.previsoes : [];
+  function diaNoMes(p, ym) {
+    const [y, m] = ym.split('-').map(Number);
+    return Math.min(p.dia, new Date(y, m, 0).getDate());
+  }
+  function previsoesDoMes(ym) {
+    return previsoes()
+      .filter(p => p.repete ? (ym >= p.mes && (!p.ate || ym <= p.ate) && !(p.pulados || []).includes(ym)) : p.mes === ym)
+      .map(p => ({ p, dia: ym + '-' + String(diaNoMes(p, ym)).padStart(2, '0'), feito: (p.feitos || []).includes(ym) }))
+      .sort((a, b) => a.dia.localeCompare(b.dia) || (a.p.tipo === b.p.tipo ? 0 : a.p.tipo === 'Entrada' ? -1 : 1));
+  }
+  // procura um lançamento de verdade que pareça ser a previsão (mesmo tipo, valor quase igual, no mesmo mês)
+  function acharParecido(item, lancs, usados) {
+    const v = item.p.valor, tol = Math.max(1, v * 0.02);
+    return lancs.filter(l => l.tipo === item.p.tipo && !usados.has(l.id) && Math.abs(l.valor - v) <= tol)
+      .sort((a, b) => Math.abs(a.valor - v) - Math.abs(b.valor - v))[0] || null;
+  }
+  async function salvarPrevisoes(lista, msg) {
+    const antes = appDados;
+    appDados = Object.assign({}, appDados, { previsoes: lista });
+    render();
+    try { appDados = (await api('guardar', { chave: 'previsoes', valor: lista })).app || appDados; if (msg) avisar(msg); }
+    catch (e) { appDados = antes; render(); avisar('Erro: ' + (e.message || e)); }
+  }
+  const dataCurta = iso => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+
+  function renderPrevisoes(c, d) {
+    c.append(el('h2', null, 'Previsões do mês'));
+    if (appDados === null) {
+      c.append(el('div', { class: 'card sub' }, 'Não consegui abrir as previsões. Toque em ↻ para tentar de novo.'));
+      return;
+    }
+    const itens = previsoesDoMes(d.ym);
+    const hoje = hojeISO();
+    const usados = new Set();
+    itens.forEach(i => { i.achado = i.feito ? null : acharParecido(i, d.lancamentos || [], usados); if (i.achado) usados.add(i.achado.id); });
+    const pend = t => itens.filter(i => !i.feito && i.p.tipo === t).reduce((s, i) => s + i.p.valor, 0);
+    const aReceber = pend('Entrada'), aPagar = pend('Gasto');
+    const card = el('div', { class: 'card' });
+
+    if (itens.length) {
+      card.append(el('div', { class: 'prevResumo' },
+        el('div', null, el('small', null, 'Ainda vai entrar'), el('b', { class: 'pos' }, brl.format(aReceber))),
+        el('div', null, el('small', null, 'Ainda vai sair'), el('b', { class: aPagar ? 'neg' : '' }, brl.format(aPagar)))));
+      itens.forEach(i => {
+        const atrasado = !i.feito && i.dia < hoje;
+        card.append(el('button', { class: 'prev' + (i.feito ? ' feito' : ''), onclick: () => abrirPrev(i.p, d.ym, i.achado) },
+          el('span', { class: 'marca' }, i.feito ? '✓' : ''),
+          el('div', { class: 'info' },
+            el('div', { class: 'nome' }, i.p.nome),
+            el('div', { class: 'meta' },
+              i.feito ? (i.p.tipo === 'Entrada' ? 'Já entrou' : 'Já pago')
+                : atrasado ? el('span', { class: 'atraso' }, 'Previsto para ' + dataCurta(i.dia) + ' · atrasado')
+                : 'Até ' + dataCurta(i.dia),
+              i.p.repete ? ' · todo mês' : '',
+              i.achado ? el('span', { class: 'achei' }, ' · parece que já ' + (i.p.tipo === 'Entrada' ? 'entrou' : 'saiu')) : '')),
+          el('div', { class: 'num' + (i.p.tipo === 'Entrada' ? ' pos' : '') }, (i.p.tipo === 'Entrada' ? '+ ' : '− ') + brl.format(i.p.valor))));
+      });
+      const ymHoje = hoje.slice(0, 7);
+      if (d.ym === ymHoje && d.saldo) {
+        const fim = d.saldo.valor + aReceber - aPagar;
+        card.append(el('div', { class: 'prevFinal' },
+          el('div', null, el('span', null, 'Saldo previsto no fim do mês'),
+            el('small', null, 'Saldo de ' + brl.format(d.saldo.valor) + ' (extrato de ' + d.saldo.data + ') + o que vai entrar − o que vai sair')),
+          el('b', { class: fim < 0 ? 'neg' : 'pos' }, brl.format(fim))));
+      } else if (d.ym > ymHoje) {
+        const tot = t => itens.filter(i => i.p.tipo === t).reduce((s, i) => s + i.p.valor, 0);
+        const res = tot('Entrada') - tot('Gasto');
+        card.append(el('div', { class: 'prevFinal' },
+          el('div', null, el('span', null, 'Resultado previsto do mês'), el('small', null, 'Tudo o que vai entrar − tudo o que vai sair')),
+          el('b', { class: res < 0 ? 'neg' : 'pos' }, brl.format(res))));
+      }
+    } else {
+      card.append(el('div', { class: 'sub' }, 'Anote aqui o que você espera que entre ou saia neste mês: salário, contas, parcelas… Assim você vê quanto vai sobrar.'));
+    }
+    card.append(el('button', { class: 'addPrev', onclick: () => abrirPrev(null, d.ym) }, '+ Nova previsão'));
+    c.append(card);
+  }
+
+  let prevEditando = null, prevYm = null, prevTipo = 'Entrada';
+  function marcarTipo(t) {
+    prevTipo = t;
+    document.querySelectorAll('#pvTipo button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  }
+  document.querySelectorAll('#pvTipo button').forEach(b => b.onclick = () => marcarTipo(b.dataset.t));
+
+  function abrirPrev(p, ym, achado) {
+    prevEditando = p; prevYm = ym;
+    $('pvTitulo').textContent = p ? p.nome : 'Nova previsão';
+    $('pvSub').textContent = p && p.repete ? 'Repete todo mês desde ' + nomeMes(p.mes).toLowerCase() : '';
+    marcarTipo(p ? p.tipo : 'Entrada');
+    $('pvNome').value = p ? p.nome : '';
+    $('pvValor').value = p ? p.valor.toFixed(2).replace('.', ',') : '';
+    const diaPadrao = ym === hojeISO().slice(0, 7) ? Number(hojeISO().slice(8)) : 10;
+    $('pvData').value = ym + '-' + String(p ? diaNoMes(p, ym) : Math.min(diaPadrao, 28)).padStart(2, '0');
+    $('pvData').min = ym + '-01';
+    $('pvData').max = ym + '-' + String(new Date(+ym.slice(0, 4), +ym.slice(5, 7), 0).getDate()).padStart(2, '0');
+    $('pvRepete').checked = p ? !!p.repete : false;
+    const feito = p && (p.feitos || []).includes(ym);
+    $('pvFeito').style.display = p ? '' : 'none';
+    $('pvFeito').textContent = feito ? 'Desmarcar (ainda não aconteceu)'
+      : '✓ Marcar como ' + (p && p.tipo === 'Gasto' ? 'pago' : 'recebido');
+    $('pvExcluir').style.display = p ? '' : 'none';
+    const sug = $('pvSugestao'); sug.replaceChildren();
+    if (p && achado && !feito) {
+      sug.append(el('div', { class: 'sugestao' },
+        'Encontrei nos lançamentos: ', el('b', null, achado.local), ' · ' + brl.format(achado.valor) + ' em ' + dataCurta(achado.dia) + '.',
+        el('button', { onclick: () => { $('dlgPrev').close(); alternarFeito(p, ym, true); } }, 'É este, marcar como ' + (p.tipo === 'Gasto' ? 'pago' : 'recebido'))));
+    }
+    $('dlgPrev').showModal();
+    if (!p) setTimeout(() => $('pvNome').focus(), 50);
+  }
+
+  function lerValor(v) {
+    v = String(v).replace(/[^\d,.]/g, '');
+    if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.');
+    else if (/\.\d{3}$/.test(v)) v = v.replace(/\./g, '');
+    const n = parseFloat(v); return isNaN(n) ? 0 : Math.round(n * 100) / 100;
+  }
+
+  function alternarFeito(p, ym, valor) {
+    const lista = previsoes().map(x => {
+      if (x.id !== p.id) return x;
+      const f = new Set(x.feitos || []); valor ? f.add(ym) : f.delete(ym);
+      return Object.assign({}, x, { feitos: [...f] });
+    });
+    salvarPrevisoes(lista, valor ? (p.tipo === 'Gasto' ? 'Marcado como pago' : 'Marcado como recebido') : 'Desmarcado');
+  }
+
+  $('pvCancelar').onclick = () => $('dlgPrev').close();
+  $('pvFeito').onclick = () => {
+    const p = prevEditando; $('dlgPrev').close();
+    alternarFeito(p, prevYm, !(p.feitos || []).includes(prevYm));
+  };
+  $('pvSalvar').onclick = () => {
+    const nome = $('pvNome').value.trim(), valor = lerValor($('pvValor').value);
+    if (!nome) return $('pvNome').focus();
+    if (!valor) return $('pvValor').focus();
+    const data = $('pvData').value || (prevYm + '-10');
+    const dia = Number(data.slice(8, 10)) || 10;
+    const repete = $('pvRepete').checked;
+    let lista = previsoes().slice();
+    const p = prevEditando;
+    if (!p) {
+      lista.push({ id: Date.now().toString(36), tipo: prevTipo, nome, valor, dia, mes: prevYm, repete, feitos: [], pulados: [] });
+    } else if (p.repete && repete && prevYm > p.mes) {
+      // mudou uma previsão que repete, a partir de um mês depois do início: vale daqui pra frente
+      lista = lista.map(x => x.id === p.id ? Object.assign({}, x, { repete: true, ate: somarMes(prevYm, -1) }) : x);
+      lista.push({ id: Date.now().toString(36), tipo: prevTipo, nome, valor, dia, mes: prevYm, repete: true,
+        feitos: (p.feitos || []).filter(m => m >= prevYm), pulados: (p.pulados || []).filter(m => m >= prevYm) });
+    } else {
+      lista = lista.map(x => x.id === p.id ? Object.assign({}, x, { tipo: prevTipo, nome, valor, dia, repete, mes: repete ? x.mes : prevYm }) : x);
+    }
+    $('dlgPrev').close();
+    salvarPrevisoes(lista, 'Previsão salva');
+  };
+  $('pvExcluir').onclick = () => {
+    const p = prevEditando;
+    let lista;
+    if (p.repete) {
+      const so = confirm('Tirar só deste mês?\n\nOK = só ' + nomeMes(prevYm).toLowerCase() + '\nCancelar = escolher apagar de vez');
+      if (so) {
+        lista = previsoes().map(x => x.id === p.id ? Object.assign({}, x, { pulados: [...new Set([...(x.pulados || []), prevYm])] }) : x);
+      } else {
+        if (!confirm('Apagar “' + p.nome + '” de todos os meses?')) return;
+        lista = previsoes().filter(x => x.id !== p.id);
+      }
+    } else {
+      if (!confirm('Excluir esta previsão?')) return;
+      lista = previsoes().filter(x => x.id !== p.id);
+    }
+    $('dlgPrev').close();
+    salvarPrevisoes(lista, 'Previsão excluída');
+  };
+
   async function importarAgora() {
     const b = $('btnImportar');
     if (b) { b.disabled = true; b.textContent = 'Buscando no Gmail…'; }
@@ -467,8 +711,8 @@
 
   $('ant').onclick = () => carregar(somarMes(ymAtual, -1));
   $('prox').onclick = () => carregar(somarMes(ymAtual, 1));
-  $('atualizar').onclick = () => carregar(ymAtual);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && ymAtual) carregar(ymAtual); });
+  $('atualizar').onclick = () => { appDados = null; carregar(ymAtual); };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && ymAtual) { appDados = null; carregar(ymAtual); } });
 
   function sair() {
     try { localStorage.removeItem('mg_chave'); } catch (e) {}
